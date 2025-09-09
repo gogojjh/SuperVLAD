@@ -16,8 +16,7 @@ def trained_model(backbone='dino'):
     args.freeze_te = None
     args.device = 'cpu'
 
-    # args.resume = 'https://github.com/gogojjh/SuperVLAD/releases/download/v1.0.0/SuperVLAD.pth'
-    args.resume = '/Rocket_ssd/image_matching_model_weights/SuperVLAD.pth'
+    args.resume = 'https://github.com/gogojjh/SuperVLAD/releases/download/v1.0.0/SuperVLAD.pth'
 
     # Set features_dim based on backbone type as defined in network.py
     if backbone.startswith('cct'):

@@ -8,8 +8,12 @@ import torch
 from torch.utils.data import Dataset
 import torchvision.transforms as T
 from sklearn.neighbors import NearestNeighbors
+import logging
+
+logging.getLogger('PIL.PngImagePlugin').setLevel(logging.WARNING)
 
 default_transform = T.Compose([
+    T.ToTensor(),
     T.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
 ])
 
@@ -41,12 +45,12 @@ class WildScenesDataset(Dataset):
         self.random_sample_from_each_place = random_sample_from_each_place
         self.transform = transform
         
-        self.dataframe = self._get_all_data(split)
+        self.dataframe = self.__getdataframes(split)
         
-        self.places_ids = pd.unique(self.dataframe.index)
+        self.places_ids = np.random.permutation(pd.unique(self.dataframe.index))
         self.total_nb_images = len(self.dataframe)
         
-    def _get_all_data(self, split):
+    def __getdataframes(self, split):
         sequence_names = all_scenes[split]
         all_data = []
         for seq in sequence_names:
@@ -63,7 +67,8 @@ class WildScenesDataset(Dataset):
             all_data.append(poses_df)
 
         combined_df = pd.concat(all_data, ignore_index=True)
-        return self._get_places_from_poses(combined_df)
+        df_place_id = self._get_places_from_poses(combined_df)
+        return df_place_id
     
     def _get_places_from_poses(self, df):
         df['place_id'] = -1
@@ -99,7 +104,7 @@ class WildScenesDataset(Dataset):
     def __getitem__(self, index):
         place_id = self.places_ids[index]
         place = self.dataframe.loc[place_id]
-        
+
         if self.random_sample_from_each_place:
             place = place.sample(n=self.img_per_place)
         else:
@@ -109,9 +114,11 @@ class WildScenesDataset(Dataset):
         imgs = []
         for i, row in place.iterrows():
             img_path = Path(self.base_path) / row['sequence'] / 'image' / row['image_name']
-            img = T.ToTensor()(self.image_loader(str(img_path)))
+            img = self.image_loader(str(img_path))
             if self.transform is not None:
                 img = self.transform(img)
+            else:
+                img = T.ToTensor()(img)
             imgs.append(img)
             
         return torch.stack(imgs), torch.tensor(place_id).repeat(self.img_per_place)
@@ -150,21 +157,21 @@ if __name__ == '__main__':
         print(f"Images shape: {images.shape}")
         print(f"Place IDs: {place_ids}")
 
-        # import matplotlib.pyplot as plt
-        # import numpy as np
-        # imgs_to_plot = images[0]  # shape: (img_per_place, channels, height, width)
-        # num_imgs = imgs_to_plot.shape[0]
-        # fig, axes = plt.subplots(1, num_imgs, figsize=(4 * num_imgs, 4))
-        # if num_imgs == 1:
-        #     axes = [axes]
-        # for i in range(num_imgs):
-        #     img = (imgs_to_plot[i].cpu().numpy() * 255.0).astype(np.uint8)
-        #     img = np.transpose(img, (1, 2, 0))  # (H, W, C)
-        #     axes[i].imshow(img)
-        #     axes[i].axis('off')
-        #     axes[i].set_title(f'Image {i+1}')
-        # plt.tight_layout()
-        # plt.show()
+        import matplotlib.pyplot as plt
+        import numpy as np
+        imgs_to_plot = images[0]  # shape: (img_per_place, channels, height, width)
+        num_imgs = imgs_to_plot.shape[0]
+        fig, axes = plt.subplots(1, num_imgs, figsize=(4 * num_imgs, 4))
+        if num_imgs == 1:
+            axes = [axes]
+        for i in range(num_imgs):
+            img = (imgs_to_plot[i].cpu().numpy() * 255.0).astype(np.uint8)
+            img = np.transpose(img, (1, 2, 0))  # (H, W, C)
+            axes[i].imshow(img)
+            axes[i].axis('off')
+            axes[i].set_title(f'Image {i+1}')
+        plt.tight_layout()
+        plt.show()
 
         # break
 

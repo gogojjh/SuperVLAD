@@ -199,10 +199,11 @@ def get_backbone(args, pretrained_foundation, foundation_model_path):
                 p.requires_grad = False
             for name, child in backbone.blocks.named_children():
                 if int(name) >= args.freeze_te:
+                    # NOTE(gogojjh): Train the last few blocks >= args.freeze_te
                     for params in child.parameters():
                         params.requires_grad = True
 
-        args.features_dim = 768#1024
+        args.features_dim = 768 #1024
         return backbone
     
     backbone = torch.nn.Sequential(*layers)

@@ -116,6 +116,7 @@ class SuperVLAD(nn.Module):
                     sample = np.random.choice(image_descriptors.shape[1], descs_num_per_image, replace=False)
                     startix = batchix + ix * descs_num_per_image
                     descriptors[startix:startix + descs_num_per_image, :] = image_descriptors[ix, sample, :]
+        
         kmeans = faiss.Kmeans(args.features_dim, self.clusters_num, niter=100, verbose=False)
         kmeans.train(descriptors)
         logging.debug(f"All clusters shape: {kmeans.centroids.shape}")

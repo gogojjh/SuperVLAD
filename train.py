@@ -23,8 +23,9 @@ from model.sync_batchnorm import convert_model
 import warnings
 warnings.filterwarnings("ignore")
 import os
+
 os.environ["CUDA_VISIBLE_DEVICES"] = "0,1"
-#### Initial setup: parser, logging...
+# ===== INITIAL SETUP AND CONFIGURATION =====
 args = parser.parse_arguments()
 start_time = datetime.now()
 args.save_dir = join("logs", args.save_dir, start_time.strftime('%Y-%m-%d_%H-%M-%S'))
@@ -34,21 +35,23 @@ logging.info(f"Arguments: {args}")
 logging.info(f"The outputs are being saved in {args.save_dir}")
 logging.info(f"Using {torch.cuda.device_count()} GPUs and {multiprocessing.cpu_count()} CPUs")
 
-#### Creation of Datasets
+# ===== DATASET CREATION =====
 logging.debug(f"Loading dataset {args.eval_dataset_name} from folder {args.eval_datasets_folder}")
 
+# For the initialization of SuperVLAD layer
 triplets_ds = datasets_ws.TripletsDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "train", args.negs_num_per_query)
 logging.info(f"Train query set: {triplets_ds}")
 
+# For the validation set of the intermediate evaluation
 val_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "val")
 logging.info(f"Val set: {val_ds}")
 
+# For the test set of the final evaluation
 test_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "test")
 logging.info(f"Test set: {test_ds}")
 
-#### Initialize model
+# ===== MODEL INITIALIZATION =====
 model = network.SuperVLADModel(args, pretrained_foundation = True, foundation_model_path = args.foundation_model_path)
-
 model = model.to(args.device)
 
 # Initialize (the conv layer in) SuperVLAD layer
@@ -59,7 +62,7 @@ args.features_dim *= args.supervlad_clusters
 
 model = torch.nn.DataParallel(model)
 
-#### Setup Optimizer and Loss
+# ===== OPTIMIZER AND LOSS SETUP =====
 if args.optim == "adam":
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     if args.crossimage_encoder:
@@ -84,6 +87,7 @@ if torch.cuda.device_count() >= 2:
     model = convert_model(model)
     model = model.cuda()
 
+# ===== TRAINING DATA LOADER AND LOSS FUNCTION =====
 from torch.utils.data.dataloader import DataLoader
 from torchvision import transforms as T
 from dataloaders.train.GSVCitiesDataset import GSVCitiesDataset
@@ -144,6 +148,7 @@ train_loader_config = {
     'shuffle': shuffle_all}
 
 train_dataset = GSVCitiesDataset(
+            base_path=args.train_datasets_folder,
             cities=cities,
             img_per_place=img_per_place,
             min_img_per_place=min_img_per_place,
@@ -154,6 +159,7 @@ from pytorch_metric_learning import losses, miners
 from pytorch_metric_learning.distances import CosineSimilarity, DotProductSimilarity
 loss_fn = losses.MultiSimilarityLoss(alpha=1.0, beta=50, base=0.0, distance=DotProductSimilarity())
 miner = miners.MultiSimilarityMiner(epsilon=0.1, distance=CosineSimilarity())
+
 #  The loss function call (this method will be called at each training iteration)
 def loss_function(descriptors, labels):
     # we mine the pairs/triplets if there is an online mining strategy
@@ -172,10 +178,11 @@ def loss_function(descriptors, labels):
         batch_acc = 0.0
     return loss
 
-#### Training loop
+# ===== TRAINING LOOP =====
 if args.mixed_precision:   # For training with Automatic Mixed Precision
     from torch.cuda.amp import autocast, GradScaler
     scaler = GradScaler()
+
 ds = DataLoader(dataset=train_dataset, **train_loader_config)
 scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=len(ds)*3, gamma=0.5, last_epoch=-1)
 # scheduler = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=1, end_factor=0.15, total_iters=4000)
@@ -197,13 +204,13 @@ for epoch_num in range(start_epoch_num, args.epochs_num):
             descriptors = descriptors.cuda()
             loss = loss_function(descriptors, labels) # Call the loss_function we defined above     
             del descriptors
-            
+
             optimizer.zero_grad()
             loss.backward()
             if args.crossimage_encoder:
                 for p in model.module.encoder.parameters():
                     p.requires_grad = True
-                optim_encoder.step() 
+                optim_encoder.step() # Update the cross-image encoder and prevent the updating again
                 for p in model.module.encoder.parameters():
                     p.requires_grad = False 
             optimizer.step()
@@ -240,10 +247,11 @@ for epoch_num in range(start_epoch_num, args.epochs_num):
     is_best = recalls[0]+recalls[1] > best_r5
     
     # Save checkpoint, which contains all training parameters
-    util.save_checkpoint(args, {"epoch_num": epoch_num, "model_state_dict": model.state_dict(),
+    util.save_checkpoint(
+        args, {"epoch_num": epoch_num, "model_state_dict": model.state_dict(),
         "optimizer_state_dict": optimizer.state_dict(), "recalls": recalls, "best_r5": best_r5,
-        "not_improved_num": not_improved_num
-    }, is_best, filename="last_model.pth")
+        "not_improved_num": not_improved_num, 'train_loss': epoch_losses.mean()
+    }, is_best, filename=f"last_model_{epoch_num}.pth")
     
     # If recall@5 did not improve for "many" epochs, stop training
     if is_best:
@@ -258,6 +266,7 @@ for epoch_num in range(start_epoch_num, args.epochs_num):
             break
 
 
+# ===== TESTING AND FINALIZATION =====
 logging.info(f"Best R@5: {best_r5:.1f}")
 logging.info(f"Trained for {epoch_num+1:02d} epochs, in total in {str(datetime.now() - start_time)[:-7]}")
 

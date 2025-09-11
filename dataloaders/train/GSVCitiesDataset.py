@@ -15,9 +15,9 @@ default_transform = T.Compose([
 # NOTE: Hard coded path to dataset folder 
 BASE_PATH = '/home/lufeng/data/VPR/datasets_vg/datasets/gsv_cities/'
 
-if not Path(BASE_PATH).exists():
-    raise FileNotFoundError(
-        'BASE_PATH is hardcoded, please adjust to point to gsv_cities')
+# if not Path(BASE_PATH).exists():
+#     raise FileNotFoundError(
+#         'BASE_PATH is hardcoded, please adjust to point to gsv_cities')
 
 class GSVCitiesDataset(Dataset):
     def __init__(self,
@@ -145,3 +145,38 @@ class GSVCitiesDataset(Dataset):
         name = city+'_'+pl_id+'_'+year+'_'+month+'_' + \
             northdeg+'_'+lat+'_'+lon+'_'+panoid+'.jpg'
         return name
+
+
+if __name__ == '__main__':
+    from torch.utils.data import DataLoader
+    
+    # Create dataset instance with a small subset of cities for testing
+    test_dataset = GSVCitiesDataset(
+        base_path='/Titan/dataset/data_vpr/gsv_city/',
+        cities=['London', 'Boston'],
+        img_per_place=4,
+        min_img_per_place=4,
+        random_sample_from_each_place=True
+    )
+    print(f"Dataset created with {len(test_dataset)} places")
+    
+    # Create dataloader
+    test_loader = DataLoader(
+        test_dataset,
+        batch_size=2,
+        shuffle=False,
+        num_workers=2,
+        pin_memory=True
+    )
+    print("Dataloader created")
+    
+    # Get one batch as an example
+    for batch_idx, (images, place_ids) in enumerate(test_loader):
+        print(f"Batch {batch_idx + 1}")
+        print(f"Images shape: {images.shape}")  # Should be [BS, K, C, H, W]
+        print(f"Place IDs: {place_ids}")
+        break  # Just show the first batch
+
+    print("Test completed")
+
+

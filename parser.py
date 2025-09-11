@@ -85,6 +85,7 @@ def parse_arguments():
     parser.add_argument("--random_resized_crop", type=float, default=None, help="_")
     parser.add_argument("--random_rotation", type=float, default=None, help="_")
     # Paths parameters
+    parser.add_argument("--train_datasets_folder", type=str, default=None, help="Path with train datasets")
     parser.add_argument("--eval_datasets_folder", type=str, default=None, help="Path with all datasets")
     parser.add_argument("--eval_dataset_name", type=str, default="pitts30k", help="Relative path of the dataset")
     parser.add_argument("--pca_dataset_folder", type=str, default=None,

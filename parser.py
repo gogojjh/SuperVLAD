@@ -55,6 +55,10 @@ def parse_arguments():
                         help="Off-the-shelf networks from popular GitHub repos. Only with ResNet-50/101 + GeM + FC 2048")
     parser.add_argument("--trunc_te", type=int, default=None, choices=list(range(0, 11)))
     parser.add_argument("--freeze_te", type=int, default=None, choices=list(range(0, 11)))
+    # VPRSetDataset parameters
+    parser.add_argument("--set_size", type=int, default=5, help="Number of images in a set")
+    parser.add_argument("--place_dist_threshold", type=float, default=25.0, help="Distance threshold for grouping places")
+    parser.add_argument("--place_ori_threshold", type=float, default=75.0, help="Orientation threshold (in degrees) for grouping places")
     # Initialization parameters
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--foundation_model_path", type=str, default=None,

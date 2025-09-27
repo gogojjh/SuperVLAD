@@ -83,7 +83,7 @@ else:
     pca = util.compute_pca(args, model, args.pca_dataset_folder, full_features_dim)
 
 ######################################### DATASETS #########################################
-test_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "test")
+test_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "test_filter")
 logging.info(f"Test set: {test_ds}")
 
 ######################################### TEST on TEST SET #########################################

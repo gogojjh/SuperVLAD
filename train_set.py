@@ -9,14 +9,18 @@ from os.path import join
 from datetime import datetime
 import torchvision.transforms as transforms
 from torch.utils.data.dataloader import DataLoader
+from torch.utils.tensorboard import SummaryWriter
 torch.backends.cudnn.benchmark = True  # Provides a speedup
 
 import util
-import test
 import parser
 import commons
-import datasets_ws
+###############
+#### NOTE(gogojjh): import the test_set and datasets_ws_set modules
+import test_set as test
+import datasets_ws_set as datasets_ws
 from model import network_set as network
+###############
 from model.sync_batchnorm import convert_model
 
 import warnings
@@ -42,11 +46,11 @@ triplets_ds = datasets_ws.TripletsDataset(args, args.eval_datasets_folder, args.
 logging.info(f"Train query set: {triplets_ds}")
 
 # For the validation set of the intermediate evaluation
-val_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "val")
+val_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "test_filter")
 logging.info(f"Val set: {val_ds}")
 
 # For the test set of the final evaluation
-test_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "test")
+test_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "test_filter")
 logging.info(f"Test set: {test_ds}")
 
 # ===== MODEL INITIALIZATION =====
@@ -73,38 +77,12 @@ elif args.optim == "adamw":
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=9.5e-9)
 
 #### Resume model, optimizer, and other training parameters
-if args.resume:
-    # Safely load the model state dictionary, ignoring keys that don't match
-    try:
-        checkpoint = torch.load(args.resume, map_location='cpu')
-        old_state_dict = checkpoint["model_state_dict"]
-        
-        # Create a new state dict with only matching keys and shapes
-        new_state_dict = {}
-        for key, value in old_state_dict.items():
-            if key in model.state_dict() and model.state_dict()[key].shape == value.shape:
-                new_state_dict[key] = value
-            else:
-                logging.warning(f"Skipping parameter in checkpoint due to mismatch: {key}")
-        
-        model.load_state_dict(new_state_dict, strict=False)
-        logging.info("Successfully loaded matching parameters from the old model.")
-        
-        # Load other training parameters if available
-        if "optimizer_state_dict" in checkpoint:
-            optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
-        best_r5 = checkpoint.get("best_r5", 0)
-        start_epoch_num = checkpoint.get("epoch_num", 0) + 1
-        not_improved_num = checkpoint.get("not_improved_num", 0)
-        
-        logging.info(f"Resuming from epoch {start_epoch_num} with best recall@5 {best_r5:.1f}")
-
-    except Exception as e:
-        logging.error(f"Failed to resume training from {args.resume}. Starting from scratch.")
-        logging.error(f"Error details: {e}")
-        best_r5 = start_epoch_num = not_improved_num = 0
-else:
-    best_r5 = start_epoch_num = not_improved_num = 0
+# if args.resume:
+#     model, optimizer, best_r5, start_epoch_num, not_improved_num = util.resume_train(args, model, optimizer)
+#     logging.info(f"Resuming from epoch {start_epoch_num} with best recall@5 {best_r5:.1f}")
+# else:
+#     best_r5 = start_epoch_num = not_improved_num = 0
+best_r5 = start_epoch_num = not_improved_num = 0
 
 logging.info(f"Output dimension of the model is {args.features_dim}")
 
@@ -187,20 +165,10 @@ for epoch_num in range(start_epoch_num, args.epochs_num):
         
     model = model.train()
     epoch_losses=[]
-    for images, place_id in tqdm(ds):        
-        # Images shape: (Batch, Set_Size, C, H, W)
-        # place_id shape: (Batch, Set_Size), where all place IDs in a row are the same.        
-        # The model's forward pass now handles the reshaping
-        descriptors = model(images.to(args.device))
-        print(descriptors.shape)
-        input()
-
-        # Extract the unique place ID for each set in the batch.
-        # We can take the first element of each place_id sublist since they are all identical.
+    for images, place_id in tqdm(ds):
+        descriptors = model(images.to(args.device)) # (Batch, Set_Size, D) -> (Batch, D)
         labels = place_id[:, 0].to(args.device)
-        print(labels)
-        input()
-        
+
         loss = loss_function(descriptors, labels)
         
         optimizer.zero_grad()
@@ -228,6 +196,12 @@ for epoch_num in range(start_epoch_num, args.epochs_num):
         "optimizer_state_dict": optimizer.state_dict(), "recalls": recalls, "best_r5": best_r5,
         "not_improved_num": not_improved_num, 'train_loss': epoch_losses.mean()
     }, is_best, filename=f"last_model_{epoch_num}.pth")
+
+    # Save epoch_num and loss for TensorBoard visualization
+    if epoch_num == start_epoch_num:
+        tb_writer = SummaryWriter(log_dir=args.save_dir)
+    tb_writer.add_scalar('Loss/train', epoch_losses.mean(), epoch_num)
+    tb_writer.add_scalar('Loss/val', recalls[0]+recalls[1], epoch_num)
     
     # If recall@5 did not improve for "many" epochs, stop training
     if is_best:
@@ -246,7 +220,6 @@ logging.info(f"Best R@5: {best_r5:.1f}")
 logging.info(f"Trained for {epoch_num+1:02d} epochs, in total in {str(datetime.now() - start_time)[:-7]}")
 
 #### Test best model on test set
-# TOOD(gogojjh): modify the test function by loading set of images instead of single image
 best_model_state_dict = torch.load(join(args.save_dir, "best_model.pth"))["model_state_dict"]
 model.load_state_dict(best_model_state_dict)
 

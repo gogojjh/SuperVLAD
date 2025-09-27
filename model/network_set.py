@@ -123,9 +123,7 @@ class SuperVLADModel(nn.Module):
         # Use GeM pooling instead of simple mean pooling
         x_final = self.pooling(x_set, dim=1)  # Pool over set dimension
         x_final = torch.nn.functional.normalize(x_final, p=2, dim=-1)
-        
         return x_final # (B, clusters_num * D)
-
 
 def get_pretrained_model(args):
     if args.pretrain == 'places':  num_classes = 365

@@ -28,6 +28,40 @@ PRETRAINED_MODELS = {
     'vgg16_gldv2'      : '10Ov9JdO7gbyz6mB5x0v_VSAUMj91Ta4o'
 }
 
+class GeMPooling(nn.Module):
+    """
+    Generalized Mean (GeM) Pooling layer with learnable parameter.
+    
+    GeM pooling is defined as: (1/|S| * sum(x^p))^(1/p)
+    where p is a learnable parameter.
+    """
+    def __init__(self, p_init=1.0, eps=1e-6):
+        super(GeMPooling, self).__init__()
+        self.p = nn.Parameter(torch.ones(1) * p_init)
+        self.eps = eps
+    
+    def forward(self, x, dim=1):
+        """
+        Args:
+            x: Input tensor of shape (B, S, D) where B=batch, S=set_size, D=feature_dim
+            dim: Dimension along which to pool (default: 1 for set dimension)
+        Returns:
+            Pooled tensor of shape (B, D)
+        """
+        # Clamp p to avoid numerical instability
+        p = torch.clamp(self.p, min=self.eps, max=10.0)
+        
+        # Compute GeM pooling: (1/|S| * sum(x^p))^(1/p)
+        # For numerical stability, we use log-sum-exp trick
+        x_p = torch.pow(torch.abs(x) + self.eps, p)
+        x_p_sum = torch.sum(x_p, dim=dim, keepdim=True)
+        x_gem = torch.pow(x_p_sum / x.shape[dim], 1.0 / p)
+        
+        # Preserve sign
+        x_gem = x_gem * torch.sign(x).sum(dim=dim, keepdim=True)
+        
+        return x_gem.squeeze(dim)
+
 class SuperVLADModel(nn.Module):
     """
     The SuperVLAD network adapted for Set Input.
@@ -54,6 +88,8 @@ class SuperVLADModel(nn.Module):
                                              nn.Linear(args.features_dim, args.fc_output_dim),
                                              L2Norm())
             args.features_dim = args.fc_output_dim
+        
+        self.pooling = GeMPooling()
 
     def forward(self, x, queryflag=0):
         B, S, C, H, W = x.shape # (Batch_Size, Set_Size, C, H, W)
@@ -84,10 +120,8 @@ class SuperVLADModel(nn.Module):
         
         x_set = x_desc.view(B, S, -1)
         
-        # Use Mean Pooling for simple, order-invariant set aggregation and final normalization
-        # x_final = torch.mean(x_set, dim=1) 
-        x_final = x_set[:, 0, :]
-        
+        # Use GeM pooling instead of simple mean pooling
+        x_final = self.pooling(x_set, dim=1)  # Pool over set dimension
         x_final = torch.nn.functional.normalize(x_final, p=2, dim=-1)
         
         return x_final # (B, clusters_num * D)

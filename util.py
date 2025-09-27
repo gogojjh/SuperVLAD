@@ -38,7 +38,7 @@ def resume_model(args, model):
         else:
             logging.warning(f"Skipping parameter in checkpoint due to mismatch: {key}")   
 
-    model.load_state_dict(new_state_dict)
+    model.load_state_dict(new_state_dict, strict=False)
     return model
 
 

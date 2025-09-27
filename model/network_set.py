@@ -55,19 +55,11 @@ class SuperVLADModel(nn.Module):
                                              L2Norm())
             args.features_dim = args.fc_output_dim
 
-    # TODO(gogojjh): improve the forward pass
     def forward(self, x, queryflag=0):
-        # Input shape: (Batch_Size, Set_Size, C, H, W)
-        B, S, C, H, W = x.shape
-        
-        # 1. Prepare for Backbone: Reshape to process all images independently
-        # New shape: (B * S, C, H, W)
+        B, S, C, H, W = x.shape # (Batch_Size, Set_Size, C, H, W)
         x = x.view(B * S, C, H, W)
+        x = self.backbone(x) # (B*S, C, H, W) -> (B*S, N_patch*N_patch, D)
 
-        # 2. Feature Extraction (Backbone)
-        x = self.backbone(x)
-
-        # 3. SuperVLAD Aggregation (Feature Map -> Image Descriptor)
         if self.arch_name.startswith("vit"):
             _, P, D = x.last_hidden_state.shape
             W = H = int(math.sqrt(P-1))
@@ -82,30 +74,23 @@ class SuperVLADModel(nn.Module):
             _, P, D = x["x_prenorm"].shape
             W = H = int(math.sqrt(P-1))
             x0 = x["x_norm_clstoken"]
-            x1 = x["x_norm_patchtokens"].view(B*S, W, H, D).permute(0, 3, 1, 2)
-            x_desc = self.aggregation(x1)
+            x1 = x["x_norm_patchtokens"].view(B*S, W, H, D).permute(0, 3, 1, 2) # (B*S, D, N_patch, N_patch)
+            x_desc = self.aggregation(x1) # (B*S, clusters_num * D)
         else:
             x_desc = self.aggregation(x)
         
         if self.crossimage_encoder:
             x_desc = self.encoder(x_desc.view(B*S, -1, D)).view(B, S, -1)
         
-        # x_desc shape is now (B * S, Final_Descriptor_Dim)
-        D_final = x_desc.shape[-1]
+        x_set = x_desc.view(B, S, -1)
         
-        # 4. Set Aggregation: Reshape back and aggregate descriptors in the set dimension
-        # Reshape to: (B, S, D_final)
-        x_set = x_desc.view(B, S, D_final)
+        # Use Mean Pooling for simple, order-invariant set aggregation and final normalization
+        # x_final = torch.mean(x_set, dim=1) 
+        x_final = x_set[:, 0, :]
         
-        # Use Mean Pooling for simple, order-invariant set aggregation
-        # Output shape: (B, D_final)
-        x_final = torch.mean(x_set, dim=1) 
-        
-        # 5. Final Normalization
         x_final = torch.nn.functional.normalize(x_final, p=2, dim=-1)
         
-        # Output shape: (Batch_Size, D_final)
-        return x_final
+        return x_final # (B, clusters_num * D)
 
 
 def get_pretrained_model(args):
@@ -135,54 +120,46 @@ def get_pretrained_model(args):
     return model
 
 
-def get_backbone_cnn(args, backbone):
-    """Helper function to truncate and freeze layers for CNN backbones."""
+def get_backbone(args, pretrained_foundation, foundation_model_path):
+    # The aggregation layer works differently based on the type of architecture
     args.work_with_tokens = False
-    
     if args.backbone.startswith("resnet"):
-        # Freeze layers before layer3
+        if args.pretrain in ['places', 'gldv2']:
+            backbone = get_pretrained_model(args)
+        elif args.backbone.startswith("resnet18"):
+            backbone = torchvision.models.resnet18(pretrained=True)
+        elif args.backbone.startswith("resnet50"):
+            backbone = torchvision.models.resnet50(pretrained=True)
+        elif args.backbone.startswith("resnet101"):
+            backbone = torchvision.models.resnet101(pretrained=True)
         for name, child in backbone.named_children():
+            # Freeze layers before conv_3
             if name == "layer3":
                 break
             for params in child.parameters():
                 params.requires_grad = False
-                
         if args.backbone.endswith("conv4"):
-            # Remove conv5_x
+            logging.debug(f"Train only conv4_x of the resnet{args.backbone.split('conv')[0]} (remove conv5_x), freeze the previous ones")
             layers = list(backbone.children())[:-3]
         elif args.backbone.endswith("conv5"):
-            # Remove avgpool and fc
+            logging.debug(f"Train only conv4_x and conv5_x of the resnet{args.backbone.split('conv')[0]}, freeze the previous ones")
             layers = list(backbone.children())[:-2]
-            
     elif args.backbone == "vgg16":
-        layers = list(backbone.features.children())[:-2]
-        for l in layers[:-5]:
-            for p in l.parameters(): p.requires_grad = False
-            
-    else:
-        # Default behavior for other CNNs
-        layers = list(backbone.features.children())[:-2]
-    
-    backbone = torch.nn.Sequential(*layers)
-    args.features_dim = get_output_channels_dim(backbone)  # Dynamically obtain number of channels in output
-    return backbone
-
-
-def get_backbone(args, pretrained_foundation, foundation_model_path):
-    # The aggregation layer works differently based on the type of architecture
-    args.work_with_tokens = False
-    
-    if args.backbone.startswith("resnet") or args.backbone.startswith("vgg"):
-        # Use generic helper for CNNs
-        # NOTE: Using default pretrained weights for torchvision models if not specified
         if args.pretrain in ['places', 'gldv2']:
             backbone = get_pretrained_model(args)
         else:
-            backbone = torchvision.models.__dict__[args.backbone.split('conv')[0]](pretrained=True)
-        return get_backbone_cnn(args, backbone)
-
+            backbone = torchvision.models.vgg16(pretrained=True)
+        layers = list(backbone.features.children())[:-2]
+        for l in layers[:-5]:
+            for p in l.parameters(): p.requires_grad = False
+        logging.debug("Train last layers of the vgg16, freeze the previous ones")
+    elif args.backbone == "alexnet":
+        backbone = torchvision.models.alexnet(pretrained=True)
+        layers = list(backbone.features.children())[:-2]
+        for l in layers[:5]:
+            for p in l.parameters(): p.requires_grad = False
+        logging.debug("Train last layers of the alexnet, freeze the previous ones")
     elif args.backbone.startswith("cct"):
-        args.work_with_tokens = True
         if args.backbone.startswith("cct384"):
             backbone = cct_14_7x2_384(pretrained=True, progress=True, aggregation=args.aggregation)
         if args.trunc_te:
@@ -198,11 +175,15 @@ def get_backbone(args, pretrained_foundation, foundation_model_path):
                         params.requires_grad = True
         args.features_dim = 384
         return backbone
-    
     elif args.backbone.startswith("vit"):
-        args.work_with_tokens = True
         backbone = ViTModel.from_pretrained('google/vit-base-patch16-224-in21k')
-        # Truncation and freezing logic for ViT...
+        # if args.resize[0] == 224:
+        #     backbone = ViTModel.from_pretrained('google/vit-base-patch16-224-in21k')
+        # elif args.resize[0] == 384:
+        #     backbone = ViTModel.from_pretrained('google/vit-base-patch16-384')
+        # else:
+        #     raise ValueError('Image size for ViT must be either 224 or 384')
+
         if args.trunc_te:
             logging.debug(f"Truncate ViT at transformers encoder {args.trunc_te}")
             backbone.encoder.layer = backbone.encoder.layer[:args.trunc_te]
@@ -218,18 +199,12 @@ def get_backbone(args, pretrained_foundation, foundation_model_path):
         return backbone
 
     elif args.backbone.startswith("dino"):
-        args.work_with_tokens = True
-        # NOTE: Using a hardcoded img_size (518) based on typical DINOv2 VPR setups
         backbone = vit_base(patch_size=14,img_size=518,init_values=1,block_chunks=0)  
         if pretrained_foundation:
             assert foundation_model_path is not None, "Please specify foundation model path."
             model_dict = backbone.state_dict()
-            state_dict = torch.load(foundation_model_path, map_location='cpu')
-            filtered_state_dict = {
-                k: v for k, v in state_dict.items() 
-                if k in model_dict and v.shape == model_dict[k].shape
-            }            
-            model_dict.update(filtered_state_dict)
+            state_dict = torch.load(foundation_model_path)
+            model_dict.update(state_dict.items())
             backbone.load_state_dict(model_dict)
 
         if args.freeze_te:
@@ -237,29 +212,17 @@ def get_backbone(args, pretrained_foundation, foundation_model_path):
                 p.requires_grad = False
             for name, child in backbone.blocks.named_children():
                 if int(name) >= args.freeze_te:
-                    # NOTE: Train the last few blocks >= args.freeze_te
+                    # NOTE(gogojjh): Train the last few blocks >= args.freeze_te
                     for params in child.parameters():
                         params.requires_grad = True
 
-        args.features_dim = 768 # Default DINOv2 Base feature dim
+        args.features_dim = 768 #1024
         return backbone
     
     backbone = torch.nn.Sequential(*layers)
     args.features_dim = get_output_channels_dim(backbone)  # Dinamically obtain number of channels in output
     return backbone
 
-
-
 def get_output_channels_dim(model):
     """Return the number of channels in the output of a model."""
-    # Temporarily set model to eval mode to avoid batch norm issues during inference
-    was_training = model.training
-    model.eval()
-    try:
-        # Create a dummy tensor to pass through the model's feature extraction layers
-        with torch.no_grad():
-            output = model(torch.ones([1, 3, 224, 224]))
-        return output.shape[1]
-    finally:
-        # Restore original training state
-        model.train(was_training)
+    return model(torch.ones([1, 3, 224, 224])).shape[1]

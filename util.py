@@ -29,7 +29,16 @@ def resume_model(args, model):
     # DataParallel, remove it to avoid errors when loading dict
     if list(state_dict.keys())[0].startswith('module'):
         state_dict = OrderedDict({k.replace('module.', ''): v for (k, v) in state_dict.items()})
-    model.load_state_dict(state_dict)
+
+    # NOTE(gogojjh): Load model parameters from checkpoint, but skip parameters that are not in the model (like cross-image encoder)
+    new_state_dict = {}
+    for key, value in state_dict.items():
+        if key in model.state_dict() and model.state_dict()[key].shape == value.shape:
+            new_state_dict[key] = value
+        else:
+            logging.warning(f"Skipping parameter in checkpoint due to mismatch: {key}")   
+
+    model.load_state_dict(new_state_dict)
     return model
 
 

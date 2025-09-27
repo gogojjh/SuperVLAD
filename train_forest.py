@@ -231,7 +231,7 @@ for epoch_num in range(start_epoch_num, args.epochs_num):
         args, {"epoch_num": epoch_num, "model_state_dict": model.state_dict(),
         "optimizer_state_dict": optimizer.state_dict(), "recalls": recalls, "best_r5": best_r5,
         "not_improved_num": not_improved_num, 'train_loss': epoch_losses.mean()
-    }, is_best, filename=f"last_model_{epoch_num}.pth")
+    }, is_best, filename=f"last_model.pth")
     
     # If recall@5 did not improve for "many" epochs, stop training
     if is_best:

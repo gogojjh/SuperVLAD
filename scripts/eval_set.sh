@@ -1,0 +1,14 @@
+# Dataset Foramt
+# dataset/images/
+#   queries/xxx.jpg
+#   database/xxx.jpg
+
+python3 eval_set.py \
+    --eval_datasets_folder=/Rocket_ssd/dataset/data_vpr \
+    --eval_dataset_name=nordland \
+    --resume=/Rocket_ssd/image_matching_model_weights/SuperVLAD.pth \
+    --backbone=dino \
+    --supervlad_clusters=4 \
+    --infer_batch_size=16 \
+    --save_dir=eval_set \
+    --resize 224 224

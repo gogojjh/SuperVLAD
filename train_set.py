@@ -246,6 +246,7 @@ logging.info(f"Best R@5: {best_r5:.1f}")
 logging.info(f"Trained for {epoch_num+1:02d} epochs, in total in {str(datetime.now() - start_time)[:-7]}")
 
 #### Test best model on test set
+# TOOD(gogojjh): modify the test function by loading set of images instead of single image
 best_model_state_dict = torch.load(join(args.save_dir, "best_model.pth"))["model_state_dict"]
 model.load_state_dict(best_model_state_dict)
 

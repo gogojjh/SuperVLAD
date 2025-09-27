@@ -52,7 +52,7 @@ class SuperVLADModel(nn.Module):
             args.features_dim = args.fc_output_dim
 
     def forward(self, x, queryflag=0):
-        x = self.backbone(x)
+        x = self.backbone(x) # (B, C, H, W) -> (B, N_patch*N_patch, D)
 
         if self.arch_name.startswith("vit"):
             B,P,D = x.last_hidden_state.shape
@@ -68,8 +68,8 @@ class SuperVLADModel(nn.Module):
             B,P,D = x["x_prenorm"].shape
             W = H = int(math.sqrt(P-1))
             x0 = x["x_norm_clstoken"]
-            x1 = x["x_norm_patchtokens"].view(B,W,H,D).permute(0, 3, 1, 2) 
-            x = self.aggregation(x1)
+            x1 = x["x_norm_patchtokens"].view(B,W,H,D).permute(0, 3, 1, 2) # (B, D, N_patch, N_patch)
+            x = self.aggregation(x1) # (B, D, N_patch, N_patch) -> (B, clusters_num * D)
         else:
             x = self.aggregation(x)
         

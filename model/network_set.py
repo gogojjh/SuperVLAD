@@ -74,7 +74,7 @@ class SuperVLADModel(nn.Module):
         self.arch_name = args.backbone
         # crossimage_encoder: False: 
         # Set descriptors do not require a cross-image encoder because the images are unordered
-        self.crossimage_encoder = args.crossimage_encoder 
+        self.crossimage_encoder = False 
         self.aggregation = supervlad_layer.SuperVLAD(clusters_num=args.supervlad_clusters, ghost_clusters_num=args.ghost_clusters, dim=args.features_dim,
                                 work_with_tokens=args.work_with_tokens)
 
@@ -119,8 +119,7 @@ class SuperVLADModel(nn.Module):
             x_desc = self.encoder(x_desc.view(B*S, -1, D)).view(B, S, -1)
         
         x_set = x_desc.view(B, S, -1)
-        
-        # Use GeM pooling instead of simple mean pooling
+
         x_final = self.pooling(x_set, dim=1)  # Pool over set dimension
         x_final = torch.nn.functional.normalize(x_final, p=2, dim=-1)
         return x_final # (B, clusters_num * D)

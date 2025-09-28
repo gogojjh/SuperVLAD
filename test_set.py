@@ -9,7 +9,6 @@ from torch.utils.data.dataset import Subset
 
 def test(args, eval_ds, model, test_method="hard_resize", pca=None):
     """Compute features of the given dataset and compute the recalls."""
-    
     assert test_method in ["hard_resize", "single_query", "central_crop", "five_crops",
                             "nearest_crop", "maj_voting"], f"test_method can't be {test_method}"
     
@@ -17,13 +16,16 @@ def test(args, eval_ds, model, test_method="hard_resize", pca=None):
         return test_efficient_ram_usage(args, eval_ds, model, test_method)
     
     model = model.eval()
+    eval_ds.test_method = "hard_resize"
     with torch.no_grad():
-        logging.debug("Extracting database features for evaluation/testing")
         # For database use "hard_resize", although it usually has no effect because database images have same resolution
-        eval_ds.test_method = "hard_resize"
+        logging.debug("Extracting database features for evaluation/testing")
         database_subset_ds = Subset(eval_ds, list(range(eval_ds.database_num)))
-        database_dataloader = DataLoader(dataset=database_subset_ds, num_workers=args.num_workers,
-                                        batch_size=args.infer_batch_size, pin_memory=(args.device=="cuda"))
+        database_dataloader = DataLoader(
+            dataset=database_subset_ds, num_workers=args.num_workers,
+            batch_size=args.infer_batch_size, pin_memory=(args.device=="cuda"),
+            shuffle=False
+        )
         
         if test_method == "nearest_crop" or test_method == 'maj_voting':
             all_features = np.empty((5 * eval_ds.queries_num + eval_ds.database_num, args.features_dim), dtype="float32")
@@ -43,8 +45,12 @@ def test(args, eval_ds, model, test_method="hard_resize", pca=None):
         queries_infer_batch_size = 1 if test_method == "single_query" else args.infer_batch_size
         eval_ds.test_method = test_method
         queries_subset_ds = Subset(eval_ds, list(range(eval_ds.database_num, eval_ds.database_num+eval_ds.queries_num)))
-        queries_dataloader = DataLoader(dataset=queries_subset_ds, num_workers=args.num_workers,
-                                        batch_size=queries_infer_batch_size, pin_memory=(args.device=="cuda"))
+        queries_dataloader = DataLoader(
+            dataset=queries_subset_ds, num_workers=args.num_workers,
+            batch_size=queries_infer_batch_size, pin_memory=(args.device=="cuda"),
+            shuffle=False
+        )
+
         for inputs, indices in tqdm(queries_dataloader, ncols=100):
             if test_method == "five_crops" or test_method == "nearest_crop" or test_method == 'maj_voting':
                 inputs = torch.cat(tuple(inputs))  # shape = 5*bs x 3 x 480 x 480
@@ -65,7 +71,14 @@ def test(args, eval_ds, model, test_method="hard_resize", pca=None):
     
     queries_features = all_features[eval_ds.database_num:]
     database_features = all_features[:eval_ds.database_num]
-    
+
+    #################################################################
+    ##### NOTE(gogojjh):
+    from util import compute_diff_matrix, viz_diff_matrix
+    D = compute_diff_matrix(database_features, queries_features)
+    viz_diff_matrix(f"{args.save_dir}/diff_matrix.png", D)
+    #################################################################
+
     faiss_index = faiss.IndexFlatL2(args.features_dim)
     faiss_index.add(database_features)
     del database_features, all_features

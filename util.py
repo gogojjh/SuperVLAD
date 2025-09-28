@@ -73,3 +73,33 @@ def compute_pca(args, model, pca_dataset_folder, full_features_dim):
     pca = PCA(args.pca_dim)
     pca.fit(pca_features)
     return pca
+
+def compute_diff_matrix(db_descs, query_descs) -> np.ndarray:
+    """
+        Return:
+            D: np.ndarray, n_db x n_query
+            query_descs: np.ndarray, n_query x descriptor_dim
+    """
+    ##### Option 1: cosine similarity
+    dots = np.dot(db_descs, query_descs.T)
+    db_norms = np.linalg.norm(db_descs, axis=1)[:, None]
+    q_norms = np.linalg.norm(query_descs, axis=1)[None, :]
+    D = 1.0 - dots / (db_norms * q_norms + 1e-8)
+    ##### Option 2: euclidean distance
+    # D = np.linalg.norm(query_descs[None, :, :] - self.db_descs[:, None, :], axis=2)
+    return D
+
+def viz_diff_matrix(save_img_path, D_all):
+    import matplotlib.pyplot as plt
+    fig = plt.figure(figsize=(18, 9))
+    ax = fig.add_subplot(111)
+    im = ax.imshow(D_all, cmap='Greys', aspect='auto')
+    fig.colorbar(im, ax=ax)
+    im.set_clim(0.0, 1.0)
+    ax.set_xlabel('Query Index')
+    ax.set_ylabel('Database Index')
+    ax.set_title("Difference Matrix")
+    ax.set_aspect('equal')
+    plt.tight_layout()
+    plt.savefig(save_img_path, dpi=300, bbox_inches='tight')
+    plt.close()

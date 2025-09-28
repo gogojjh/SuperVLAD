@@ -88,15 +88,18 @@ class BaseDataset(data.Dataset):
         if not os.path.exists(database_folder): raise FileNotFoundError(f"Folder {database_folder} does not exist")
         if not os.path.exists(queries_folder) : raise FileNotFoundError(f"Folder {queries_folder} does not exist")
         
-        # Get all image paths
-        self.database_paths = sorted(glob(join(database_folder, "**", "*.jpg"), recursive=True))
-        self.queries_paths  = sorted(glob(join(queries_folder, "**", "*.jpg"),  recursive=True))
-        
+        # database and queries are sorted by scene and img_id
+        self.data_groups_database, self.data_groups_queries = self._parse_and_sort_data(database_folder, queries_folder)
+        self.data_groups = self.data_groups_database + self.data_groups_queries 
+
+        # Get all image paths (database and queries sorted by scene and img_id)
+        self.database_paths = [item['path'] for item in self.data_groups_database]
+        self.queries_paths = [item['path'] for item in self.data_groups_queries]
+        self.database_num = len(self.database_paths)
+        self.queries_num  = len(self.queries_paths)
+
         self.images_paths = list(self.database_paths) + list(self.queries_paths)
-        
-        # Parse data to prepare for sequence retrieval
-        self.parsed_data = self._parse_and_sort_data()
-        
+                
         # The format must be path/to/file/@utm_easting@utm_northing@...@.jpg
         self.database_utms = np.array([(path.split("@")[1], path.split("@")[2]) for path in self.database_paths]).astype(np.float32)
         self.queries_utms  = np.array([(path.split("@")[1], path.split("@")[2]) for path in self.queries_paths]).astype(np.float32)
@@ -108,16 +111,20 @@ class BaseDataset(data.Dataset):
                                                              radius=args.val_positive_dist_threshold,
                                                              return_distance=False)
         
-        self.database_num = len(self.database_paths)
-        self.queries_num  = len(self.queries_paths)
-
-    def _parse_and_sort_data(self):
+    def _parse_and_sort_data(self, database_folder, queries_folder):
         """
         Parses all image paths to extract scene and img_id, creating a map for quick sequence lookup.
         Returns a list of dictionaries containing 'path', 'scene', and 'img_id'.
         """
+        raw_database_paths = sorted(glob(join(database_folder, "**", "*.jpg"), recursive=True))
+        raw_queries_paths = sorted(glob(join(queries_folder, "**", "*.jpg"), recursive=True))
+        raw_image_paths = raw_database_paths + raw_queries_paths
+        
+        database_num = len(raw_database_paths)
+        queries_num = len(raw_queries_paths)
+
         parsed_data = []
-        for path in self.images_paths:
+        for path in raw_image_paths:
             try:
                 parts = path.split('@')
                 scene_img_id = parts[14]
@@ -132,14 +139,18 @@ class BaseDataset(data.Dataset):
                 logging.warning(f"Failed to parse path {path}: {e}")
                 parsed_data.append({'path': path, 'scene': 'unknown', 'img_id': 0})
 
-        # Group by scene, sort by img_id, and build path_map
-        scene_to_items = defaultdict(list)
-        for item in parsed_data:
-            scene_to_items[item['scene']].append(item)
-        self.data_groups = [item for items in scene_to_items.values() for item in sorted(items, key=lambda x: x['img_id'])]
-        self.path_map = {(row['scene'], row['img_id']): idx for idx, row in enumerate(self.data_groups)}
+        # Concisely group and sort database and query items by scene and img_id
+        def group_and_sort(items):
+            scene_to_items = defaultdict(list)
+            for item in items:
+                scene_to_items[item['scene']].append(item)
+            return [item for scene in sorted(scene_to_items)
+                    for item in sorted(scene_to_items[scene], key=lambda x: x['img_id'])]
 
-        return parsed_data
+        data_groups_database = group_and_sort(parsed_data[:database_num])
+        data_groups_queries  = group_and_sort(parsed_data[database_num:])
+
+        return data_groups_database, data_groups_queries
 
     def _get_subsequence_paths(self, end_index):
         """
@@ -150,15 +161,22 @@ class BaseDataset(data.Dataset):
         scene = end_image_data['scene']
         start_index = end_index - self.set_size + 1
         paths = []       
+
+        is_end_in_database = end_index < self.database_num
         for i in range(self.set_size):
             current_index = start_index + i
-            
-            if current_index < 0 or self.data_groups[current_index]['scene'] != scene:
-                safe_index = max(0, start_index)
+            if (current_index < 0 or 
+                (not is_end_in_database and current_index < self.database_num) or 
+                self.data_groups[current_index]['scene'] != scene):
+                if is_end_in_database:
+                    safe_index = max(0, start_index)
+                else:
+                    safe_index = max(self.database_num, start_index)
                 path = self.data_groups[safe_index]['path']
             else:
                 path = self.data_groups[current_index]['path']
-            paths.append(path)           
+            paths.append(path)
+
         return paths
 
     def __getitem__(self, index):
@@ -474,7 +492,7 @@ if __name__ == '__main__':
     class MockArgs:
         def __init__(self):
             self.DATASETS_FOLDER = "/Rocket_ssd/dataset/data_vpr" 
-            self.dataset_name = "nordland"
+            self.dataset_name = "botanicgarden"
             self.set_size = 5
             self.resize = (224, 224)
             self.test_method = "hard_resize"  # Use "hard_resize" for simplicity in this test
@@ -490,37 +508,56 @@ if __name__ == '__main__':
         dataset_name=args.dataset_name, split="train"
     )
 
+    viz_img = False
+
+    print("--- Database subset dataset ---")
+    database_subset_ds = Subset(dataset, range(dataset.database_num))
     loader = DataLoader(
-        dataset,
-        batch_size=1,
-        shuffle=True,
-        num_workers=0,
-        pin_memory=False
+        database_subset_ds, batch_size=1, shuffle=False,
+        num_workers=0, pin_memory=False
     )
-    print("DataLoader created. Starting to iterate over batches...")
+    for batch_idx, (images, indices) in enumerate(tqdm(loader)):
+        print(f"Images tensor shape: {images.shape} (Batch x Set_Size x C x H x W) and indices: {indices.tolist()}")
+        if viz_img:
+            set_to_plot = images[0]  # Shape: (set_size, 3, H, W)
+            fig, axes = plt.subplots(1, args.set_size, figsize=(args.set_size * 3, 3))
+            fig.suptitle(f"Example Image Set from Batch {batch_idx + 1} (Set Size: {set_to_plot.shape[0]})", fontsize=10)
+            mean = torch.tensor(base_transform.transforms[-1].mean).view(3, 1, 1)
+            std = torch.tensor(base_transform.transforms[-1].std).view(3, 1, 1)
+            for i in range(args.set_size):
+                img = set_to_plot[i].cpu() * std + mean  # Denormalize
+                img = transforms.functional.to_pil_image(img.clamp(0, 1))
+                axes[i].imshow(img)
+                axes[i].axis('off')
+                axes[i].set_title(f"Frame {i+1}", fontsize=8)
+            plt.tight_layout()
+            plt.show()
 
-    for batch_idx, (images, indices) in enumerate(loader):
-        # images: (batch_size, set_size, 3, H, W)
-        print(f"Batch {batch_idx + 1}")
-        print(f"Images tensor shape: {images.shape} (Batch x Set_Size x C x H x W)")
-        print(f"Indices: {indices.tolist()}")
+        if batch_idx > 5: 
+            break
 
-        # Visualize the first set of images in the batch
-        set_to_plot = images[0]  # Shape: (set_size, 3, H, W)
-        fig, axes = plt.subplots(1, args.set_size, figsize=(args.set_size * 3, 3))
-        fig.suptitle(f"Example Image Set from Batch {batch_idx + 1} (Set Size: {set_to_plot.shape[0]})", fontsize=10)
+    print("--- Database subset dataset ---")
+    queries_subset_ds = Subset(dataset, list(range(dataset.database_num, dataset.database_num + dataset.queries_num)))
+    loader = DataLoader(
+        queries_subset_ds, batch_size=1, shuffle=False,
+        num_workers=0, pin_memory=False
+    )
+    for batch_idx, (images, indices) in enumerate(tqdm(loader)):
+        print(f"Images tensor shape: {images.shape} (Batch x Set_Size x C x H x W) and indices: {indices.tolist()}")
+        if viz_img:
+            set_to_plot = images[0]  # Shape: (set_size, 3, H, W)
+            fig, axes = plt.subplots(1, args.set_size, figsize=(args.set_size * 3, 3))
+            fig.suptitle(f"Example Image Set from Batch {batch_idx + 1} (Set Size: {set_to_plot.shape[0]})", fontsize=10)
+            mean = torch.tensor(base_transform.transforms[-1].mean).view(3, 1, 1)
+            std = torch.tensor(base_transform.transforms[-1].std).view(3, 1, 1)
+            for i in range(args.set_size):
+                img = set_to_plot[i].cpu() * std + mean  # Denormalize
+                img = transforms.functional.to_pil_image(img.clamp(0, 1))
+                axes[i].imshow(img)
+                axes[i].axis('off')
+                axes[i].set_title(f"Frame {i+1}", fontsize=8)
+            plt.tight_layout()
+            plt.show()
 
-        mean = torch.tensor(base_transform.transforms[-1].mean).view(3, 1, 1)
-        std = torch.tensor(base_transform.transforms[-1].std).view(3, 1, 1)
-
-        for i in range(args.set_size):
-            img = set_to_plot[i].cpu() * std + mean  # Denormalize
-            img = transforms.functional.to_pil_image(img.clamp(0, 1))
-            axes[i].imshow(img)
-            axes[i].axis('off')
-            axes[i].set_title(f"Frame {i+1}", fontsize=8)
-
-        plt.tight_layout()
-        plt.show()
-
-        if batch_idx > 5: break
+        if batch_idx > 5: 
+            break

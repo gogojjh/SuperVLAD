@@ -42,8 +42,8 @@ logging.info(f"Using {torch.cuda.device_count()} GPUs and {multiprocessing.cpu_c
 logging.debug(f"Loading dataset {args.eval_dataset_name} from folder {args.eval_datasets_folder}")
 
 # For the initialization of SuperVLAD layer
-triplets_ds = datasets_ws.TripletsDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "train", args.negs_num_per_query)
-logging.info(f"Train query set: {triplets_ds}")
+# triplets_ds = datasets_ws.TripletsDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "train", args.negs_num_per_query)
+# logging.info(f"Train query set: {triplets_ds}")
 
 # For the validation set of the intermediate evaluation
 val_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "val")
@@ -57,12 +57,16 @@ logging.info(f"Test set: {test_ds}")
 model = network.SuperVLADModel(args, pretrained_foundation = True, foundation_model_path = args.foundation_model_path)
 model = model.to(args.device)
 
-# Initialize (the conv layer in) SuperVLAD layer
-if not args.resume:
-    triplets_ds.is_inference = True
-    model.aggregation.initialize_supervlad_layer(args, triplets_ds, model)
 args.features_dim *= args.supervlad_clusters
 
+#### Resume model
+# NOTE(gogojjh): No need to initialize the SuperVLAD layer again
+# if args.resume is not None:
+#     triplets_ds.is_inference = True
+#     model.aggregation.initialize_supervlad_layer(args, triplets_ds, model)
+if args.resume is not None:
+    logging.info(f"Resuming model from {args.resume}")
+    model = util.resume_model(args, model)
 model = torch.nn.DataParallel(model)
 
 # ===== OPTIMIZER AND LOSS SETUP =====
@@ -129,12 +133,7 @@ logging.info(f"Train dataset: {train_dataset}")
 from pytorch_metric_learning import losses, miners
 from pytorch_metric_learning.distances import CosineSimilarity, DotProductSimilarity
 loss_fn = losses.MultiSimilarityLoss(alpha=1.0, beta=50, base=0.0, distance=DotProductSimilarity())
-
-########################################
-##### NOTE(gogojjh): No online mining
-# miner = miners.MultiSimilarityMiner(epsilon=0.1, distance=CosineSimilarity())
-miner = None
-########################################
+miner = miners.MultiSimilarityMiner(epsilon=0.1, distance=CosineSimilarity())
 
 # The loss function call (this method will be called at each training iteration)
 def loss_function(descriptors, labels):
@@ -163,6 +162,7 @@ ds = DataLoader(dataset=train_dataset, **train_loader_config)
 # Scheduler step size should be based on the number of batches per epoch
 scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=len(ds)*3, gamma=0.5, last_epoch=-1)
 # scheduler = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=1, end_factor=0.15, total_iters=4000)
+
 tb_writer = SummaryWriter(log_dir=args.save_dir)
 logging.info(f"TensorBoard logs are being saved in {args.save_dir}")
 for epoch_num in range(start_epoch_num, args.epochs_num):
@@ -210,7 +210,7 @@ for epoch_num in range(start_epoch_num, args.epochs_num):
                  f"average epoch triplet loss = {epoch_losses.mean():.4f}")
     
     # Compute recalls on validation set
-    recalls, recalls_str = test.test(args, val_ds, model)
+    recalls, recalls_str = test.test(args, val_ds, model, test_method="hard_resize")
     logging.info(f"Recalls on val set {val_ds}: {recalls_str}")
     
     is_best = recalls[0]+recalls[1] > best_r5

@@ -46,11 +46,11 @@ triplets_ds = datasets_ws.TripletsDataset(args, args.eval_datasets_folder, args.
 logging.info(f"Train query set: {triplets_ds}")
 
 # For the validation set of the intermediate evaluation
-val_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "test_filter")
+val_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "val")
 logging.info(f"Val set: {val_ds}")
 
 # For the test set of the final evaluation
-test_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "test_filter")
+test_ds = datasets_ws.BaseDataset(args, args.eval_datasets_folder, args.eval_dataset_name, "test")
 logging.info(f"Test set: {test_ds}")
 
 # ===== MODEL INITIALIZATION =====
@@ -129,7 +129,12 @@ logging.info(f"Train dataset: {train_dataset}")
 from pytorch_metric_learning import losses, miners
 from pytorch_metric_learning.distances import CosineSimilarity, DotProductSimilarity
 loss_fn = losses.MultiSimilarityLoss(alpha=1.0, beta=50, base=0.0, distance=DotProductSimilarity())
-miner = miners.MultiSimilarityMiner(epsilon=0.1, distance=CosineSimilarity())
+
+########################################
+##### NOTE(gogojjh): No online mining
+# miner = miners.MultiSimilarityMiner(epsilon=0.1, distance=CosineSimilarity())
+miner = None
+########################################
 
 # The loss function call (this method will be called at each training iteration)
 def loss_function(descriptors, labels):
@@ -158,23 +163,43 @@ ds = DataLoader(dataset=train_dataset, **train_loader_config)
 # Scheduler step size should be based on the number of batches per epoch
 scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=len(ds)*3, gamma=0.5, last_epoch=-1)
 # scheduler = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=1, end_factor=0.15, total_iters=4000)
+tb_writer = SummaryWriter(log_dir=args.save_dir)
+logging.info(f"TensorBoard logs are being saved in {args.save_dir}")
 for epoch_num in range(start_epoch_num, args.epochs_num):
     logging.info(f"Start training epoch: {epoch_num:02d}")
     epoch_start_time = datetime.now()
     epoch_losses = np.zeros((0,1), dtype=np.float32)
         
     model = model.train()
-    epoch_losses=[]
+    epoch_losses = []
     for images, place_id in tqdm(ds):
-        descriptors = model(images.to(args.device)) # (Batch, Set_Size, D) -> (Batch, D)
-        labels = place_id[:, 0].to(args.device)
+        BS, N, S, C, H, W = images.shape
+        # reshape places and labels
+        images = images.view(BS*N, S, C, H, W)
+        labels = place_id.view(-1)
 
-        loss = loss_function(descriptors, labels)
-        
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
-        scheduler.step()
+        if not args.mixed_precision:
+            descriptors = model(images.to(args.device))
+            descriptors.cuda()
+            loss = loss_function(descriptors, labels)
+            del descriptors
+
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            scheduler.step()
+        else:
+            with autocast():
+                descriptors = model(images.to(args.device))
+                descriptors.cuda()
+                loss = loss_function(descriptors, labels)
+            del descriptors
+            
+            optimizer.zero_grad()
+            scaler.scale(loss).backward()
+            scaler.step(optimizer)
+            scaler.update()
+            scheduler.step()
         
         # Keep track of all losses by appending them to epoch_losses
         batch_loss = loss.item()
@@ -198,10 +223,8 @@ for epoch_num in range(start_epoch_num, args.epochs_num):
     }, is_best, filename=f"last_model_{epoch_num}.pth")
 
     # Save epoch_num and loss for TensorBoard visualization
-    if epoch_num == start_epoch_num:
-        tb_writer = SummaryWriter(log_dir=args.save_dir)
-    tb_writer.add_scalar('Loss/train', epoch_losses.mean(), epoch_num)
-    tb_writer.add_scalar('Loss/val', recalls[0]+recalls[1], epoch_num)
+    tb_writer.add_scalar('Loss/epoch_loss_mean', epoch_losses.mean(), epoch_num)
+    tb_writer.add_scalar('Loss/val_recall', recalls[0]+recalls[1], epoch_num)
     
     # If recall@5 did not improve for "many" epochs, stop training
     if is_best:
@@ -214,6 +237,8 @@ for epoch_num in range(start_epoch_num, args.epochs_num):
         if not_improved_num >= args.patience:
             logging.info(f"Performance did not improve for {not_improved_num} epochs. Stop training.")
             break
+
+tb_writer.close()
 
 # ===== TESTING AND FINALIZATION =====
 logging.info(f"Best R@5: {best_r5:.1f}")

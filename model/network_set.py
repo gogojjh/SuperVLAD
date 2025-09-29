@@ -120,7 +120,11 @@ class SuperVLADModel(nn.Module):
         
         x_set = x_desc.view(B, S, -1)
 
-        x_final = self.pooling(x_set, dim=1)  # Pool over set dimension
+        ##### Option 1: GeM Pooling
+        x_final = self.pooling(x_set, dim=1)
+        ##### Option 2: Use the last token (baseline)
+        # x_final = x_set[:, -1, :].view(B, -1)
+
         x_final = torch.nn.functional.normalize(x_final, p=2, dim=-1)
         return x_final # (B, clusters_num * D)
 

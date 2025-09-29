@@ -36,7 +36,8 @@ def resume_model(args, model):
         if key in model.state_dict() and model.state_dict()[key].shape == value.shape:
             new_state_dict[key] = value
         else:
-            logging.warning(f"Skipping parameter in checkpoint due to mismatch: {key}")   
+            # logging.warning(f"Skipping parameter in checkpoint due to mismatch: {key}")   
+            pass
 
     model.load_state_dict(new_state_dict, strict=False)
     return model

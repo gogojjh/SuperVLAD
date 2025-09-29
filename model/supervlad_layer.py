@@ -65,7 +65,7 @@ class SuperVLAD(nn.Module):
             N, D, H, W = x.shape[:]
         if self.normalize_input:
             x = F.normalize(x, p=2, dim=1)  # Across descriptor dim
-        x_flatten = x.view(N, D, -1)
+        x_flatten = x.view(N, D, -1) # (N, D, H, W) -> (N, D, H*W)
         soft_assign = self.conv(x).view(N, self.clusters_num, -1)
         soft_assign = F.softmax(soft_assign, dim=1)
         vlad = torch.zeros([N, self.clusters_num, D], dtype=x_flatten.dtype, device=x_flatten.device)

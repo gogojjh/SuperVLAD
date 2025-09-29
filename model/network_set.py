@@ -110,22 +110,26 @@ class SuperVLADModel(nn.Module):
             _, P, D = x["x_prenorm"].shape
             W = H = int(math.sqrt(P-1))
             x0 = x["x_norm_clstoken"]
-            x1 = x["x_norm_patchtokens"].view(B*S, W, H, D).permute(0, 3, 1, 2) # (B*S, D, N_patch, N_patch)
-            x_desc = self.aggregation(x1) # (B*S, clusters_num * D)
+            x_set_tokens = x["x_norm_patchtokens"].view(B*S, H, W, D)
+            x_merge_tokens = x_set_tokens.view(B, S, H, W, D).reshape(B, S*H, W, D)
+            x1 = x_merge_tokens.permute(0, 3, 1, 2) # (B, S*H, W, D) -> (B, D, S*H, W)
+            x_desc = self.aggregation(x1) # (B, D, S*H, W) -> (B*S, clusters_num * D)
         else:
             x_desc = self.aggregation(x)
         
         if self.crossimage_encoder:
-            x_desc = self.encoder(x_desc.view(B*S, -1, D)).view(B, S, -1)
+            x_desc = self.encoder(x_desc.view(B, -1, D)).view(B, -1)
         
-        x_set = x_desc.view(B, S, -1)
-
         ##### Option 1: GeM Pooling
-        x_final = self.pooling(x_set, dim=1)
+        # x_set = x_desc.view(B, S, -1)
+        # x_final = self.pooling(x_set, dim=1)
+        # x_final = torch.nn.functional.normalize(x_final, p=2, dim=-1)
         ##### Option 2: Use the last token (baseline)
+        # x_set = x_desc.view(B, S, -1)
         # x_final = x_set[:, -1, :].view(B, -1)
+        # x_final = torch.nn.functional.normalize(x_final, p=2, dim=-1)
 
-        x_final = torch.nn.functional.normalize(x_final, p=2, dim=-1)
+        x_final = torch.nn.functional.normalize(x_desc, p=2, dim=-1)
         return x_final # (B, clusters_num * D)
 
 def get_pretrained_model(args):
@@ -153,7 +157,6 @@ def get_pretrained_model(args):
     state_dict = torch.load(file_path, map_location=torch.device('cpu'))
     model.load_state_dict(state_dict)
     return model
-
 
 def get_backbone(args, pretrained_foundation, foundation_model_path):
     # The aggregation layer works differently based on the type of architecture
@@ -245,9 +248,10 @@ def get_backbone(args, pretrained_foundation, foundation_model_path):
         if args.freeze_te:
             for p in backbone.parameters():
                 p.requires_grad = False
+
             for name, child in backbone.blocks.named_children():
+                # Default: freeze the first 8 blocks, fine-tune the last 4 blocks
                 if int(name) >= args.freeze_te:
-                    # NOTE(gogojjh): Train the last few blocks >= args.freeze_te
                     for params in child.parameters():
                         params.requires_grad = True
 

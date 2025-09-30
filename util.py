@@ -25,19 +25,16 @@ def resume_model(args, model):
         # The pre-trained models that we provide in the README do not have 'state_dict' in the keys as
         # the checkpoint is directly the state dict
         state_dict = checkpoint
+
     # if the model contains the prefix "module" which is appendend by
     # DataParallel, remove it to avoid errors when loading dict
     if list(state_dict.keys())[0].startswith('module'):
         state_dict = OrderedDict({k.replace('module.', ''): v for (k, v) in state_dict.items()})
 
-    # NOTE(gogojjh): Load model parameters from checkpoint, but skip parameters that are not in the model (like cross-image encoder)
     new_state_dict = {}
     for key, value in state_dict.items():
         if key in model.state_dict() and model.state_dict()[key].shape == value.shape:
             new_state_dict[key] = value
-        else:
-            # logging.warning(f"Skipping parameter in checkpoint due to mismatch: {key}")   
-            pass
 
     model.load_state_dict(new_state_dict, strict=False)
     return model

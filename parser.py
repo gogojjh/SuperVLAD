@@ -56,7 +56,7 @@ def parse_arguments():
     parser.add_argument("--trunc_te", type=int, default=None, choices=list(range(0, 11)))
     parser.add_argument("--freeze_te", type=int, default=None, choices=list(range(0, 11)))
     # NOTE(gogojjh): VPRSetDataset parameters
-    parser.add_argument("--set_size", type=int, default=5, help="Number of images in a set")
+    parser.add_argument("--set_size", type=int, default=3, help="Number of images in a set")
     parser.add_argument("--place_dist_threshold", type=float, default=25.0, help="Distance threshold for grouping places")
     parser.add_argument("--place_ori_threshold", type=float, default=75.0, help="Orientation threshold (in degrees) for grouping places")
     parser.add_argument("--viz_diff_matrix", action='store_true', help="Visualize the difference matrix")

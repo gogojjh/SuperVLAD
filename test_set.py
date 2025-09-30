@@ -74,9 +74,10 @@ def test(args, eval_ds, model, test_method="hard_resize", pca=None):
 
     #################################################################
     ##### NOTE(gogojjh):
-    from util import compute_diff_matrix, viz_diff_matrix
-    D = compute_diff_matrix(database_features, queries_features)
-    viz_diff_matrix(f"{args.save_dir}/diff_matrix.png", D)
+    if args.viz_diff_matrix:
+        from util import compute_diff_matrix, viz_diff_matrix
+        D = compute_diff_matrix(database_features, queries_features)
+        viz_diff_matrix(f"{args.save_dir}/diff_matrix.jpg", D)
     #################################################################
 
     faiss_index = faiss.IndexFlatL2(args.features_dim)

@@ -8,8 +8,14 @@ python3 train_set.py \
     --patience=3 \
     --lr=0.00005 \
     --epochs_num=20 \
-    --train_batch_size=20 \
+    --set_size=3 \
+    --train_batch_size=10 \
+    --infer_batch_size=32 \
+    --place_dist_threshold=10.0 \
+    --place_ori_threshold=60.0 \
+    --val_positive_dist_threshold=10 \
     --freeze_te=8 \
+    --resize 224 224 \
     --save_dir=logs \
     --resume=/Rocket_ssd/image_matching_model_weights/SuperVLAD.pth
     # --resume=logs/2025-09-09_16-17-51/last_model_19.pth

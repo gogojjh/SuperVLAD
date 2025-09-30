@@ -212,7 +212,7 @@ for epoch_num in range(start_epoch_num, args.epochs_num):
     # Compute recalls on validation set
     recalls, recalls_str = test.test(args, val_ds, model, test_method="hard_resize")
     logging.info(f"Recalls on val set {val_ds}: {recalls_str}")
-    
+
     is_best = recalls[0]+recalls[1] > best_r5
     
     # Save checkpoint, which contains all training parameters

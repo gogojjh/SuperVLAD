@@ -208,6 +208,7 @@ class VPRSetDataset(Dataset):
         # this will return a Tensor of shape [K, set_size, channels, height, width]. This needs to be taken into account 
         # in the Dataloader (which will yield batches of shape [BS, K, set_size, channels, height, width])
         sets_imgs_tensor = torch.stack(sets_imgs)
+        
         return sets_imgs_tensor, torch.tensor([place_id] * self.set_per_place)
 
     def __len__(self):
